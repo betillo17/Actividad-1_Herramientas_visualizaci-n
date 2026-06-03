@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reporte de ventas</title>
+    
+    <script type="text/javascript" src="https://www.gstatic.com/charts/loader.js"></script>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    
+    <style>
+        body { 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            padding: 20px; 
+            background-color: #f4f7f6;
+            color: #333;
+        }
+        .container { 
+            max-width: 1300px; 
+            margin: auto; 
+            background: white; 
+            padding: 30px; 
+            border-radius: 8px; 
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1); 
+        }
+        .btn-actualizar { 
+            padding: 12px 24px; 
+            font-size: 16px; 
+            font-weight: bold;
+            background-color: #007bff; 
+            color: white; 
+            border: none; 
+            border-radius: 5px; 
+            cursor: pointer; 
+            transition: background-color 0.3s; 
+            display: block;
+            margin: 0 auto 30px auto;
+        }
+        .btn-actualizar:hover { 
+            background-color: #0056b3; 
+        }
+        /* Grid para diseño responsivo */
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+        }
+        @media (max-width: 1000px) {
+            .dashboard-grid { grid-template-columns: 1fr; }
+        }
+        /* Estilos D3 Tooltip */
+        .tooltip {
+            position: absolute;
+            text-align: left;
+            padding: 10px;
+            font-size: 13px;
+            background: rgba(255, 255, 255, 0.95);
+            border: 1px solid #ccc;
+            border-radius: 5px;
+            pointer-events: none;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            opacity: 0;
+        }
+        h2 { text-align: center; margin-bottom: 30px; }
+        h3 { text-align: center; font-size: 18px; color: #555; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Visualización de ventas de Enero a Diciembre</h2>
+    
+    <button class="btn-actualizar" id="btn-actualizar">Actualizar</button>
+    
+    <div class="dashboard-grid">
+        <div>
+            <h3>Ventas mensuales</h3>
+            <div id="chart_div" style="width: 100%; height: 400px;"></div>
+        </div>
+        
+        <div>
+            <h3>Ventas por productos</h3>
+            <div id="d3_chart_div" style="width: 100%; height: 400px;"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    /* ===
+       VARIABLES
+       === */
+    
+    // Variables para Google Charts
+    let chart;
+    const gcOptions = {
+        legend: { position: 'top' },
+        vAxis: { title: 'Número de Ventas', minValue: 0 },
+        hAxis: { title: 'Meses del Año' },
+        animation: { startup: true, duration: 800, easing: 'out' },
+        colors: ['#3366CC', '#DC3912', '#FF9900']
+    };
+
+    // Cargar Google Charts
+    google.charts.load('current', {'packages':['corechart']});
+    google.charts.setOnLoadCallback(initDashboard);
+
+    // Variables para D3.js
+    const d3Margin = {top: 20, right: 30, bottom: 40, left: 60},
+          d3Width = 600 - d3Margin.left - d3Margin.right,
+          d3Height = 400 - d3Margin.top - d3Margin.bottom;
+
+    const svg = d3.select("#d3_chart_div")
+      .append("svg")
+        .attr("viewBox", `0 0 ${d3Width + d3Margin.left + d3Margin.right} ${d3Height + d3Margin.top + d3Margin.bottom}`)
+      .append("g")
+        .attr("transform", `translate(${d3Margin.left},${d3Margin.top})`);
+
+    const tooltip = d3.select("body").append("div").attr("class", "tooltip");
+
+    const xSc = d3.scalePoint().range([0, d3Width]).padding(0.5);
+    const ySc = d3.scaleLinear().range([d3Height, 0]);
+    const rSc = d3.scaleSqrt().range([4, 28]);
+    const colorSc = d3.scaleOrdinal().range(['#3366CC', '#DC3912', '#FF9900']);
+
+    const xAxisGroup = svg.append("g").attr("transform", `translate(0,${d3Height})`);
+    const yAxisGroup = svg.append("g");
+
+
+    /* ===
+       2. FUNCIÓN PRINCIPAL DE CONTROL
+       === */
+    function initDashboard() {
+        chart = new google.visualization.ColumnChart(document.getElementById('chart_div'));
+        cargarYDibujar();
+        document.getElementById('btn-actualizar').addEventListener('click', cargarYDibujar);
+    }
+
+    async function cargarYDibujar() {
+        try {
+            const respuesta = await fetch('/api/ventas');
+            const datosJSON = await respuesta.json();
+
+            
+            procesarGoogleCharts(datosJSON);
+
+            
+            procesarD3(datosJSON);
+
+        } catch (error) {
+            console.error("Error al cargar los datos del Dashboard:", error);
+        }
+    }
+
+    /* ===
+       3.Visualización Básica
+       === */
+    function procesarGoogleCharts(datos) {
+        const agrupados = {};
+        const productosSet = new Set();
+
+        datos.forEach(item => {
+            if (!agrupados[item.mes]) agrupados[item.mes] = {};
+            if (!agrupados[item.mes][item.producto]) agrupados[item.mes][item.producto] = 0;
+            agrupados[item.mes][item.producto] += item.ventas;
+            productosSet.add(item.producto);
+        });
+
+        const productos = Array.from(productosSet).sort();
+        const dataArray = [['Mes', ...productos]];
+
+        
+        const mesesDelAnio = [
+            'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 
+            'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+        ];
+
+        mesesDelAnio.forEach(mes => {
+            if(agrupados[mes]) {
+                const fila = [mes];
+                productos.forEach(prod => fila.push(agrupados[mes][prod] || 0));
+                dataArray.push(fila);
+            }
+        });
+
+        const dataTable = google.visualization.arrayToDataTable(dataArray);
+        chart.draw(dataTable, gcOptions);
+    }
+
+    /* ===
+       4.Visualización Multidimensional
+       === */
+    function procesarD3(datos) {
+        
+        const datosD3 = datos.map((d, i) => ({ ...d, id: d.producto + d.mes + i }));
+
+        const productos = Array.from(new Set(datosD3.map(d => d.producto)));
+        xSc.domain(productos);
+        
+        
+        ySc.domain([0, d3.max(datosD3, d => d.ingresos) * 1.1]);
+        rSc.domain([0, d3.max(datosD3, d => d.ventas)]);
+        colorSc.domain(productos);
+
+        xAxisGroup.transition().duration(1000).call(d3.axisBottom(xSc));
+        yAxisGroup.transition().duration(1000).call(d3.axisLeft(ySc).ticks(8).tickFormat(d => "$" + d.toLocaleString()));
+
+        svg.selectAll("circle")
+            .data(datosD3, d => d.id)
+            .join(
+                enter => enter.append("circle")
+                    .attr("cx", d => xSc(d.producto))
+                    .attr("cy", ySc(0))
+                    .attr("r", 0)
+                    .style("fill", d => colorSc(d.producto))
+                    .style("opacity", 0.6) 
+                    .style("stroke", "white")
+                    .style("stroke-width", "1.5px")
+                    .on("mouseover", function(event, d) {
+                        d3.select(this).style("opacity", 1).style("stroke", "#333").style("stroke-width", "2.5px");
+                        tooltip.transition().duration(200).style("opacity", .95);
+                        tooltip.html(`<strong>${d.producto}</strong><br>Mes: <b>${d.mes}</b><br>Ventas: ${d.ventas} uds.<br>Ingresos: $${d.ingresos.toLocaleString()}<br>Precio: $${d.precio}`)
+                            .style("left", (event.pageX + 15) + "px")
+                            .style("top", (event.pageY - 28) + "px");
+                    })
+                    .on("mouseout", function(d) {
+                        d3.select(this).style("opacity", 0.6).style("stroke", "white").style("stroke-width", "1.5px");
+                        tooltip.transition().duration(500).style("opacity", 0);
+                    })
+                    .call(enter => enter.transition().duration(1000)
+                        .attr("cy", d => ySc(d.ingresos))
+                        .attr("r", d => rSc(d.ventas))
+                    ),
+                update => update
+                    .call(update => update.transition().duration(1000)
+                        .attr("cx", d => xSc(d.producto))
+                        .attr("cy", d => ySc(d.ingresos))
+                        .attr("r", d => rSc(d.ventas))
+                    ),
+                exit => exit
+                    .call(exit => exit.transition().duration(500).attr("r", 0).remove())
+            );
+    }
+</script>
+
+</body>
+</html>
+
